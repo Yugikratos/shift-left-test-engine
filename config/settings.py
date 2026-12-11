@@ -18,10 +18,10 @@ DDL_DIR = Path(os.getenv("DDL_DIR", MOCK_DATA_DIR / "ddl"))
 ENTERPRISE_MODE = os.getenv("ENTERPRISE_MODE", "false").lower() == "true"
 
 # ── Enterprise Remote Hosts ───────────────────────────
-ETL_SSH_HOST = os.getenv("ETL_SSH_HOST", "rhel-etl-prod.internal")
-ETL_SSH_USER = os.getenv("ETL_SSH_USER", "ab_svc")
-TD_SSH_HOST = os.getenv("TD_SSH_HOST", "td-etl-prod.internal")
-TD_SSH_USER = os.getenv("TD_SSH_USER", "td_svc")
+ETL_SSH_HOST = os.getenv("ETL_SSH_HOST", "etl-host.example.com")
+ETL_SSH_USER = os.getenv("ETL_SSH_USER", "etl_user")
+TD_SSH_HOST = os.getenv("TD_SSH_HOST", "warehouse-host.example.com")
+TD_SSH_USER = os.getenv("TD_SSH_USER", "warehouse_user")
 
 # ── AWS S3 Object Storage ──────────────────────────────
 S3_REPORTS_BUCKET = os.getenv("S3_REPORTS_BUCKET", "test-engine-reports-prod")

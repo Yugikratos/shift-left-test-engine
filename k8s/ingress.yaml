@@ -14,7 +14,7 @@ metadata:
     alb.ingress.kubernetes.io/success-codes: "200"
 spec:
   rules:
-    - host: dt-engine.internal.yourcompany.com
+    - host: dt-engine.example.com
       http:
         paths:
           - path: /

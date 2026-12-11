@@ -1,21 +1,108 @@
-# Shift-Left Test Data Engine — POC
+# Shift-Left Test Data Engine
 
-![CI](https://github.com/Yugikratos/shift-left-test-engine/actions/workflows/test.yml/badge.svg)
+[![CI](https://github.com/Yugikratos/shift-left-test-engine/actions/workflows/test.yml/badge.svg)](https://github.com/Yugikratos/shift-left-test-engine/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+![Status](https://img.shields.io/badge/status-proof%20of%20concept-orange)
 
-**Proof of Concept**
+**A multi-agent system that turns a one-line test-data request into a masked, referentially-intact dataset loaded into a test environment.**
 
-An AI-powered multi-agent system that automates test data provisioning for ETL/data warehouse testing workflows. Eliminates manual effort in preparing test datasets by profiling schemas, extracting referentially-intact data subsets, masking PII, and loading into target test environments.
+Testing ETL and data-warehouse changes needs realistic data, and preparing it is usually manual: engineers read legacy enterprise ETL metadata (such as DML/DDL record layouts) to work out which tables relate to each other, hand-write extraction SQL that keeps foreign keys intact, scrub personal data, and load the result into a test schema. Each batch takes hours, the steps are easy to get wrong, and copying production-like data into lower environments risks exposing PII. This engine automates the whole path: an orchestrator runs specialised agents that profile the metadata, subset the data with referential integrity preserved, mask PII deterministically, provision the result into a target database and validate it, all behind a REST API that can be deployed to Kubernetes through GitOps.
 
----
+## Architecture
 
-## What It Does
+```mermaid
+flowchart LR
+    U["Tester / CI job"] -->|"POST /api/v1/provision"| API["FastAPI service"]
+    API --> O["Orchestrator<br/>(validate request, plan, track status)"]
 
-Submit a test data request → The system automatically:
-1. **Profiles** source metadata (DML/DDL) to understand schemas, relationships, and PII
-2. **Subsets** production-like data with referential integrity preserved
-3. **Masks** PII fields (names, addresses, phone numbers) for compliance
-4. **Provisions** the processed data into a target test database
-5. **Validates** integrity (row counts, FK checks, null checks) and returns a full report
+    subgraph Agents["Agent pipeline (shared context)"]
+        direction LR
+        P["Profiling agent<br/>DML/DDL parsing, PII + FK detection<br/>(optional LLM)"] --> S["Subsetting agent<br/>anchor-based, FK-safe SQL"]
+        S --> M["Masking agent<br/>deterministic, type-aware"]
+        M --> PR["Provisioning agent<br/>transactional load"]
+        PR --> V["Validation<br/>row counts, columns, NOT NULL, FKs"]
+    end
+
+    O --> P
+    V -->|"report"| O
+    O -->|"status / results"| API
+
+    SRC[("Source DB<br/>(SQLite / Postgres)")] --> S
+    PR --> TGT[("Target test DB")]
+    P -.->|"optional"| LLM["Claude API / AWS Bedrock"]
+
+    subgraph Deploy["Deployment"]
+        direction LR
+        GH["GitHub Actions<br/>tests + image build"] --> IMG["Container image"] --> ARGO["ArgoCD"] --> K8S["Kubernetes<br/>Deployment + Service + Ingress"]
+    end
+    K8S -.->|"runs"| API
+```
+
+## Demo
+
+<!-- TODO: record a short GIF of `python -m orchestrator.demo` (or the Swagger UI flow) and save it as docs/demo.gif -->
+![Demo of the CLI pipeline run](docs/demo.gif)
+
+*Placeholder: demo GIF to be added.*
+
+## Results
+
+| Metric | Manual process | With the engine |
+|---|---|---|
+| Time to prepare one test batch | [METRIC?] hrs | [METRIC?] min |
+| Engineer effort per test cycle | [METRIC?] hrs | [METRIC?] hrs |
+| PII fields left unmasked in test data | [METRIC?] | 0 by design (pattern + optional LLM detection) |
+| Referential-integrity defects in test data | [METRIC?] | [METRIC?] |
+
+Reference run on the bundled synthetic dataset (rule-based mode, no LLM key):
+
+| Tables profiled | Fields analyzed | PII fields detected | Relationships mapped | Rows extracted | Values masked | Rows provisioned | Validation checks |
+|---|---|---|---|---|---|---|---|
+| 3 | 130 | 36 | 30 | 150 | 1,644 | 150 | 27/27 passed |
+
+## Quick start
+
+### Windows / PowerShell
+
+```powershell
+git clone https://github.com/Yugikratos/shift-left-test-engine.git
+cd shift-left-test-engine
+python -m venv venv
+venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+pip install -r requirements.txt --prefer-binary
+copy .env.example .env             # optional: add ANTHROPIC_API_KEY; works without it
+
+python -m utils.db_setup           # seed synthetic source data (~780 rows) + empty target DB
+python -m orchestrator.demo        # run the full pipeline in the terminal
+python -m pytest tests/            # run the test suite
+
+python -m uvicorn api.main:app --port 8000   # API + Swagger UI at http://127.0.0.1:8000/docs
+```
+
+### Docker
+
+```bash
+docker build -t shift-left-test-engine .
+docker run --rm -p 8000:8000 shift-left-test-engine \
+  sh -c "python -m utils.db_setup && uvicorn api.main:app --host 0.0.0.0 --port 8000"
+# then open http://localhost:8000/docs
+```
+
+`docker-compose.yml` additionally starts a Postgres container standing in for the warehouse and a local registry for the GitOps simulation (see [Local GitOps simulation](#local-gitops-simulation)).
+
+## POC status and limitations
+
+This is a proof of concept built on synthetic data. Being explicit about what it is and is not:
+
+- **Synthetic data only.** All source data is generated with Faker; the DML/DDL files in `mock_data/` are hand-written samples, not real schemas.
+- **Validation lives inside the provisioning agent.** It is shown as its own stage in the diagram for clarity, but it is not a separate agent process.
+- **Agents run sequentially in one process.** They share a context dict; there is no message bus, parallelism or distributed execution yet.
+- **PII detection is pattern-based by default.** Column-name patterns catch common fields; free-text PII inside values is not detected. LLM-assisted profiling is optional and has not been evaluated systematically.
+- **Enterprise mode is a scaffold.** Script generation for the legacy ETL and warehouse tools works, but remote execution runs against a mock SSH executor by default and has not been exercised against real systems.
+- **Kubernetes/ArgoCD manifests are templates.** They are validated by a local simulation script, not by a production deployment. The CI image build does not push.
+- **The async API endpoint is basic.** Background runs use FastAPI `BackgroundTasks`, with no queue, retries across restarts or auth.
+- **Results above are placeholders** until measured on a real workload.
 
 ---
 
@@ -54,94 +141,14 @@ Submit a test data request → The system automatically:
 | Git | Version control |
 | PowerShell | Shell (Windows) |
 | Claude Code | AI coding assistant (claude.ai/code) |
-| Antigravity (Gemini) | AI coding assistant (Google Gemini) |
 | curl / Swagger UI | API testing (`http://localhost:8000/docs`) |
 | SQLite | Lightweight local database for POC (no server needed) |
 
 ---
 
-## Quick Start (Windows)
+## Local GitOps simulation
 
-### Prerequisites
-- Python 3.10+ installed and on PATH
-- Git installed
-- VS Code (recommended)
-
-### Step 1: Clone and Set Up Virtual Environment
-```powershell
-git clone <repo-url>
-cd shift-left-test-engine
-
-# Create virtual environment
-python -m venv venv
-
-# Activate it (run this every session)
-venv\Scripts\Activate.ps1
-```
-
-> If PowerShell blocks activation: run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
-
-### Step 2: Install Dependencies
-```powershell
-# Standard install
-pip install -r requirements.txt
-
-# If on Python 3.14 (avoids C-extension build failures)
-pip install fastapi uvicorn pydantic python-dotenv anthropic pandas faker sqlalchemy boto3 paramiko rich loguru httpx pytest pytest-cov --prefer-binary
-```
-
-### Step 3: Configure API Key (Optional)
-```powershell
-copy .env.example .env
-# Edit .env — add your Anthropic API key if you have one:
-# ANTHROPIC_API_KEY=sk-ant-...
-# The system works fully without it using rule-based fallback
-```
-
-### Step 4: Initialize the Database
-```powershell
-python -m utils.db_setup
-```
-**What this does:** Creates `source_data.db` (SQLite) with 5 tables and ~780 rows of Faker-generated mock records (3 business tables + 2 ETL control tables). Also creates an empty `target_test.db` for provisioning output.
-
-### Step 5: Run the Engine
-
-**Option A — CLI demo (quickest way to test)**
-```powershell
-python -m orchestrator.demo
-```
-Runs the full 4-agent pipeline against the mock data. Prints a rich formatted report to terminal. No server needed.
-
-**Option B — API server**
-```powershell
-python -m uvicorn api.main:app --port 8000
-# Open browser: http://127.0.0.1:8000/docs
-```
-Starts a REST API server. Use Swagger UI at `/docs` to submit requests interactively.
-
-### Step 6: Submit a Test Data Request via API
-```powershell
-# List available tables
-curl http://localhost:8000/api/v1/tables
-
-# Submit request (synchronous — waits for pipeline completion)
-curl -X POST http://localhost:8000/api/v1/provision `
-  -H "Content-Type: application/json" `
-  -d '{\"scenario\": \"business_entity_flow\", \"tables\": [\"stg_business_entity\", \"business_address_match\", \"business_credit_score\"], \"record_count\": 100, \"date_range\": {\"start\": \"2024-01-01\", \"end\": \"2024-12-31\"}}'
-
-# Check status (replace <request_id> with ID returned above)
-curl http://localhost:8000/api/v1/status/<request_id>
-
-# Get full results
-curl http://localhost:8000/api/v1/results/<request_id>
-```
-
-### Step 7: Run Tests
-```powershell
-python -m pytest tests/
-```
-
-### Step 8: Trigger Local GitOps Pipeline Simulation (Nexus & ArgoCD)
+Runs a local registry and installs ArgoCD into a local Kubernetes cluster (e.g. Docker Desktop or kind):
 ```powershell
 # Boots up Sonatype Nexus 3 and installs ArgoCD into your local Kubernetes ecosystem!
 .\init_local_gitops.ps1
@@ -218,14 +225,14 @@ shift-left-test-engine/
 ├── .env                        # Local config (ANTHROPIC_API_KEY — gitignored)
 ├── .env.example                # Template for .env
 ├── .github/workflows/test.yml  # GitHub Actions CI pipeline
-├── CHANGELOG.md                # Project changelog
+├── docs/                       # Workflow guide, changelog, development notes
 ├── requirements.txt            # Pinned Python dependencies
 └── Dockerfile                  # Container definition (Python 3.12)
 ```
 
 ---
 
-## Architecture
+## Pipeline internals
 
 ```
 [API Request or CLI Demo]
@@ -281,10 +288,10 @@ shift-left-test-engine/
 | `LLM_MODEL` | `claude-sonnet-4-20250514` | Claude model to use |
 | `ENTERPRISE_MODE` | `false` | Enable XFR/BTEQ script generation + SSH execution |
 | `AWS_DEFAULT_REGION` | — | AWS region for Bedrock (required if `LLM_PROVIDER=BEDROCK`) |
-| `ETL_SSH_HOST` | `rhel-etl-prod.internal` | Ab Initio server hostname (enterprise mode) |
-| `ETL_SSH_USER` | `ab_svc` | Ab Initio SSH user (enterprise mode) |
-| `TD_SSH_HOST` | `td-etl-prod.internal` | Teradata server hostname (enterprise mode) |
-| `TD_SSH_USER` | `td_svc` | Teradata SSH user (enterprise mode) |
+| `ETL_SSH_HOST` | `etl-host.example.com` | Ab Initio server hostname (enterprise mode) |
+| `ETL_SSH_USER` | `etl_user` | Ab Initio SSH user (enterprise mode) |
+| `TD_SSH_HOST` | `warehouse-host.example.com` | Teradata server hostname (enterprise mode) |
+| `TD_SSH_USER` | `warehouse_user` | Teradata SSH user (enterprise mode) |
 | `LOG_LEVEL` | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `DATABASE_URL` | `sqlite:///./test_data_engine.db` | Source DB connection string |
 | `TARGET_DB_URL` | `sqlite:///./target_test.db` | Target DB connection string |
@@ -350,20 +357,6 @@ Anonymizes PII fields with deterministic masking (same input always produces sam
 Loads masked data into target SQLite DB with transaction safety (rollback on partial failure). Runs validation checks: row counts match, all expected columns exist, NOT NULL constraints satisfied. Returns pass/fail per check.
 
 ---
-
-## POC Results (clean run)
-
-| Metric | Value |
-|---|---|
-| Tables Profiled | 3 |
-| Fields Analyzed | 130 |
-| PII Fields Detected | 36 |
-| Relationships Mapped | 30 |
-| Rows Extracted | 150 |
-| Values Masked | 1,644 |
-| Rows Provisioned | 150 |
-| Validation Checks | 27/27 PASSED |
-
 ---
 
 ## CI/CD
@@ -389,9 +382,9 @@ Workflow file: [`.github/workflows/test.yml`](.github/workflows/test.yml)
 
 ---
 
-## Phase 2 — Enterprise Stack Mapping
+## Enterprise stack mapping (Phase 2)
 
-When productionizing, these POC components swap out:
+When productionizing, these POC components map to legacy enterprise ETL and warehouse tooling. "Done" means the code path exists and is tested against mocks, not that it has run against a real system.
 
 | POC Component | Enterprise Replacement | Status |
 |---|---|---|
@@ -408,10 +401,16 @@ When productionizing, these POC components swap out:
 | Autosys | Trigger provisioning jobs via Autosys JIL | Pending — replaces manual curl |
 | Connect:Direct | File transfer of DML/DDL to engine | Pending — replaces local file reads |
 
-**Current test volume (manual baseline):** 7 cycles/quarter × 3 batches/cycle × ~10 hrs/batch = ~210 hrs/quarter manual effort being targeted for automation.
+---
+
+## Further reading
+
+- [docs/WORKFLOW.md](docs/WORKFLOW.md): detailed workflow and request lifecycle guide
+- [docs/CHANGELOG.md](docs/CHANGELOG.md): project changelog
+- [docs/DEVELOPMENT_NOTES.md](docs/DEVELOPMENT_NOTES.md): phase status and notable fixes
 
 ---
 
 ## License
 
-Confidential — All rights reserved. Not for redistribution or reuse without explicit permission.
+[MIT](LICENSE)

@@ -184,7 +184,7 @@ def test_job_status_updates_persist():
 
 def test_remote_executor_mock_mode():
     """RemoteExecutor in mock mode returns success without real SSH."""
-    executor = RemoteExecutor(host="test.internal", user="test_user", mock_override=True)
+    executor = RemoteExecutor(host="test-host.example.com", user="test_user", mock_override=True)
     assert executor.mock is True
 
     assert executor.connect() is True
@@ -196,7 +196,7 @@ def test_remote_executor_mock_mode():
 
 def test_remote_executor_mock_captures_command():
     """Mock executor captures the exact command string."""
-    executor = RemoteExecutor(host="test.internal", user="svc", mock_override=True)
+    executor = RemoteExecutor(host="test-host.example.com", user="svc", mock_override=True)
     executor.connect()
     result = executor.execute_command("air sandbox run /App/Test/graph.mp")
     assert "air sandbox run" in result["stdout"]
