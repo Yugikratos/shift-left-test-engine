@@ -28,7 +28,7 @@ def run_demo():
         print("\n  Source database not found. Running setup...")
         setup_all()
     else:
-        print(f"\n  Source database found: {SOURCE_DB_PATH}")
+        print(f"\n  Source database found: {SOURCE_DB_PATH.name}")
 
     # Step 1: Create orchestrator
     engine = OrchestratorEngine()
@@ -107,7 +107,7 @@ def run_demo():
             print(f"    {status_icon} {table_name}: {table_val.get('total_checks', 0)} checks")
 
     print(f"\n{'='*60}")
-    print(f"  Demo complete. Full report saved to knowledge_base/profiles/")
+    print(f"  Demo complete. Artifacts upload to S3 when AWS credentials are set.")
     print(f"{'='*60}\n")
 
     return report

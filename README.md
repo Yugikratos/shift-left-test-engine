@@ -21,7 +21,7 @@ flowchart LR
         P["Profiling agent<br/>DML/DDL parsing, PII + FK detection<br/>(optional LLM)"] --> S["Subsetting agent<br/>anchor-based, FK-safe SQL"]
         S --> M["Masking agent<br/>deterministic, type-aware"]
         M --> PR["Provisioning agent<br/>transactional load"]
-        PR --> V["Validation<br/>row counts, columns, NOT NULL, FKs"]
+        PR --> V["Validation<br/>row counts, columns, NOT NULL"]
     end
 
     O --> P
@@ -41,25 +41,24 @@ flowchart LR
 
 ## Demo
 
-<!-- TODO: record a short GIF of `python -m orchestrator.demo` (or the Swagger UI flow) and save it as docs/demo.gif -->
-![Demo of the CLI pipeline run](docs/demo.gif)
+![Terminal recording of the demo: profiling, subsetting, masking and provisioning complete, then masked before/after samples and 27/27 validation checks](docs/demo.webp)
 
-*Placeholder: demo GIF to be added.*
+*Real output of `python -m orchestrator.demo` on the bundled mock data. The final report prints all at once; it is slowed down here so it can be read. Log lines are hidden (`LOG_LEVEL=CRITICAL`), including the S3 upload errors you will see if no AWS credentials are set.*
 
 ## Results
 
-| Metric | Manual process | With the engine |
-|---|---|---|
-| Time to prepare one test batch | [METRIC?] hrs | [METRIC?] min |
-| Engineer effort per test cycle | [METRIC?] hrs | [METRIC?] hrs |
-| PII fields left unmasked in test data | [METRIC?] | 0 by design (pattern + optional LLM detection) |
-| Referential-integrity defects in test data | [METRIC?] | [METRIC?] |
+Measured on bundled mock data (rule-based mode, no LLM key, 50 records requested per table):
 
-Reference run on the bundled synthetic dataset (rule-based mode, no LLM key):
+| Metric | Result |
+|---|---|
+| End-to-end runtime | 4.5 s (about 2.5 s with `AWS_EC2_METADATA_DISABLED=true`) |
+| Tables processed | 3 (130 fields profiled, 30 relationships mapped) |
+| Rows extracted, masked and loaded | 150 |
+| PII columns masked | 34, covering 1,648 values; none kept its original value |
+| Orphaned foreign keys in the target | 0 |
+| Validation checks passed | 27 / 27 |
 
-| Tables profiled | Fields analyzed | PII fields detected | Relationships mapped | Rows extracted | Values masked | Rows provisioned | Validation checks |
-|---|---|---|---|---|---|---|---|
-| 3 | 130 | 36 | 30 | 150 | 1,644 | 150 | 27/27 passed |
+Runtime is the median of 5 runs of `python -m orchestrator.demo`, including Python startup, on a Windows 11 laptop. About 2 s of it is a lookup for AWS credentials that were not present. The masking and foreign-key rows were checked by comparing the source and target databases directly.
 
 ## Quick start
 
@@ -102,7 +101,7 @@ This is a proof of concept built on synthetic data. Being explicit about what it
 - **Enterprise mode is a scaffold.** Script generation for the legacy ETL and warehouse tools works, but remote execution runs against a mock SSH executor by default and has not been exercised against real systems.
 - **Kubernetes/ArgoCD manifests are templates.** They are validated by a local simulation script, not by a production deployment. The CI image build does not push.
 - **The async API endpoint is basic.** Background runs use FastAPI `BackgroundTasks`, with no queue, retries across restarts or auth.
-- **Results above are placeholders** until measured on a real workload.
+- **Results are from mock data.** Three small synthetic tables on a laptop say nothing about performance at warehouse scale, and there is no measured comparison with the manual process.
 
 ---
 
